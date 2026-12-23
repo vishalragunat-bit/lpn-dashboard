@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Let's Pack Now: live dashboard</title>
+<style>
+:root{--bg:#f4f5f3;--card:#fff;--ink:#1c1d1f;--mute:#66686d;--line:#e2e3df;--mk:#1f6f54;--fu:#8a5a10;--app:#3b4fa8}
+@media (prefers-color-scheme:dark){:root{--bg:#131416;--card:#1d1f22;--ink:#f0efec;--mute:#a2a4a9;--line:#30333a;--mk:#5cc7a0;--fu:#e0ac55;--app:#98a9f5}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:18px 14px 40px}h1{font-size:22px;margin:0}h2{font-size:14px;margin:0 0 10px}
+.m{color:var(--mute);font-size:13px;margin:4px 0}.warn{color:var(--fu);font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}.bar span{width:12px}
+button{font:inherit;padding:6px 14px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px}.kpis .card{margin:0}.big{font-size:30px;font-weight:700}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px;margin-top:10px}.two>.card{min-width:0}
+.chart{display:flex;align-items:flex-end;gap:2px;height:170px}.col{flex:1;min-width:0;background:var(--mk);border-radius:3px 3px 0 0}
+.axis{display:flex;justify-content:space-between}
+.step{display:flex;justify-content:space-between;gap:10px;border-left:5px solid var(--c);padding:8px 10px;margin:5px 0;background:var(--bg);border-radius:6px}
+.step b{white-space:nowrap}.na{font-weight:400;color:var(--mute);font-size:13px}
+.wide{margin-top:10px;overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:right;padding:7px 8px;border-bottom:1px solid var(--line)}th{font-size:12px;color:var(--mute);font-weight:400}th:first-child,td:first-child{text-align:left}
+</style></head><body><main>
+<h1>Let's Pack Now</h1><p class="m" id="updated">Loading…</p>
+<div class="bar" id="controls"></div>
+<p id="headline"></p>
+<div class="kpis" id="kpis"></div>
+<div class="two" id="summary">
+<section class="card"><h2>Leads by day</h2><div class="chart" id="chart"></div><div class="axis m" id="axis"></div></section>
+<section class="card"><h2>Where people stop</h2><div id="steps"></div><p class="m">Green: marketing. Amber: follow-up. App steps arrive in version 2.</p></section>
+</div>
+<section class="card wide"><h2 id="adtitle"></h2><table id="ads"></table></section>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const inr=n=>"₹"+n.toLocaleString("en-IN",{maximumFractionDigits:n<100?2:0});
+const num=n=>n.toLocaleString("en-IN");
+const per=(a,b,f)=>b?f(a/b):"—";
+let data,app,view="summary",range="all";
+const shift=(iso,days)=>new Date(Date.parse(iso)+days*864e5).toISOString().slice(0,10);
+function button(label,on,click){const b=el("button",null,label);b.setAttribute("aria-pressed",on);b.onclick=()=>{click();draw()};return b}
+function card(label,value,note){const c=el("div","card");c.append(el("div","m",label),el("div","big",value));if(note)c.append(el("div","m",note));return c}
+function draw(){
+  $("controls").replaceChildren(
+    button("Summary",view=="summary",()=>view="summary"),button("Details",view=="details",()=>view="details"),el("span"),
+    ...[["7","Last 7 days"],["30","Last 30 days"],["all","All time"]].map(([k,l])=>button(l,range==k,()=>range=k)));
+  const {total:t,ads}=data.ranges[range],simple=view=="summary";
+  $("headline").textContent=t.leads?`${t.leads} people left their details to become hosts, at ${inr(t.spend/t.leads)} each.`:"No one has left their details in this period.";
+  const spend=card("Spend",inr(t.spend),"Money spent"),lc=card("Link clicks",num(t.clicks),"Clicked the ad"),ld=card("Leads",num(t.leads),"Left their details"),cpl=card("CPL",per(t.spend,t.leads,inr),"Cost per lead");
+  $("kpis").replaceChildren(...(simple?[spend,lc,ld,cpl]:[
+    card("Reach",num(t.reach),"People who saw the ad"),card("Impressions",num(t.impressions),"Times it was shown"),
+    card("Frequency",per(t.impressions,t.reach,x=>x.toFixed(2)),"Times each person saw it"),
+    card("Link CTR",per(t.clicks*100,t.impressions,x=>x.toFixed(2)+"%"),"Clicks out of 100 views"),
+    card("CPC",per(t.spend,t.clicks,inr),"Cost per link click"),card("CPM",per(t.spend*1000,t.impressions,inr),"Cost per 1,000 views")]));
+  $("summary").style.display=simple?"":"none";
+  const from=range=="all"?(data.daily[0]?.date??data.today):shift(data.today,1-Number(range));
+  const by=Object.fromEntries(data.daily.map(r=>[r.date,r.leads])),days=[];
+  for(let d=from;d<=data.today;d=shift(d,1))days.push([d,by[d]||0]);
+  const top=Math.max(0,...days.map(d=>d[1]));
+  $("chart").replaceChildren(...days.map(([d,n])=>{const c=el("div","col");c.style.height=(n/Math.max(1,top)*100)+"%";c.title=`${d}: ${n}`;return c}));
+  $("axis").replaceChildren(el("span",null,from),el("span",null,"Highest day: "+top),el("span",null,data.today));
+  const contacted=range=="all"?app.hosts?.contacted??"Not tracked yet":"Switch to All time";
+  $("steps").replaceChildren(...[["Reach",t.reach,"mk"],["Link clicks",t.clicks,"mk"],["Leads",t.leads,"mk"],["Contacted by our team",contacted,"fu"]].map(([l,v,c])=>{const s=el("div","step");s.style.setProperty("--c",`var(--${c})`);const known=typeof v=="number";s.append(el("span",null,l),el("b",known?null:"na",known?num(v):v));return s}));
+  const sorted=[...ads].sort((a,b)=>b.leads-a.leads||a.spend-b.spend),shown=simple?sorted.filter(a=>a.leads).slice(0,5):sorted;
+  $("adtitle").textContent=simple?"Top ads by leads":"Every ad";
+  const head=["Ad","Spend","Leads","CPL",...(simple?[]:["Reach","Impressions","Frequency","Link clicks","Link CTR"])];
+  const tr=(cells,tag)=>{const r=el("tr");r.append(...cells.map(c=>el(tag,null,c)));return r};
+  $("ads").replaceChildren(tr(head,"th"),...shown.map(a=>tr([a.name,inr(a.spend),a.leads,per(a.spend,a.leads,inr),...(simple?[]:[num(a.reach),num(a.impressions),per(a.impressions,a.reach,x=>x.toFixed(2)),a.clicks,per(a.clicks*100,a.impressions,x=>x.toFixed(2)+"%")])],"td")));
+}
+async function load(){
+  try{
+    const get=async f=>{const r=await fetch(f+"?t="+Date.now());if(!r.ok)throw 0;return r.json()};
+    [data,app]=await Promise.all([get("data.json"),get("app.json")]);
+    const old=Date.now()-Date.parse(data.updated)>6*36e5;
+    $("updated").textContent=(old?"Numbers may be out of date. ":"")+"Last updated "+new Date(data.updated).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Kolkata"})+" IST";
+    $("updated").className=old?"m warn":"m";draw();
+  }catch(e){$("updated").textContent="Could not load the numbers. Try refreshing."}
+}
+load();setInterval(load,10*60*1000);
+</script></body></html>
